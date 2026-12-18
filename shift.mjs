@@ -36,13 +36,8 @@ function createProvider() {
 }
 
 // Deterministic evidence collectors
-async function collectScripts(targetDir) {
-  const readmePath = join(targetDir, 'README.md');
-  const packageJsonPath = join(targetDir, 'package.json');
-
-  const readme = await readFile(readmePath);
-  const packageJson = JSON.parse(await readFile(packageJsonPath));
-
+// Pure synchronous script analysis logic
+export function collectScripts(readme, packageJson) {
   // Extract scripts from README (npm run X)
   const readmeScripts = new Set();
   const readmeRegex = /npm\s+run\s+(\w+)/gi;
@@ -66,6 +61,17 @@ async function collectScripts(targetDir) {
     missingScripts,
     undocumentedScripts
   };
+}
+
+// Async version that reads from disk
+async function collectScriptsForDir(targetDir) {
+  const readmePath = join(targetDir, 'README.md');
+  const packageJsonPath = join(targetDir, 'package.json');
+
+  const readme = await readFile(readmePath);
+  const packageJson = JSON.parse(await readFile(packageJsonPath));
+
+  return collectScripts(readme, packageJson);
 }
 
 async function collectVersions(targetDir) {
@@ -443,7 +449,7 @@ async function runPass(runId, targetDir, checkpoint = null) {
 
   // Collect evidence
   console.log('Collecting evidence...');
-  const scripts = await collectScripts(targetDirAbs);
+  const scripts = await collectScriptsForDir(targetDirAbs);
   const versions = await collectVersions(targetDirAbs);
   const todos = await collectTODOs(targetDirAbs);
 
@@ -588,7 +594,7 @@ async function resumePass(runId, targetDir) {
     console.log(`  - Found ${todos.length} TODO/FIXME/HACK comments`);
   } else {
     console.log('Collecting evidence...');
-    scripts = await collectScripts(join(process.cwd(), targetDir));
+    scripts = await collectScriptsForDir(join(process.cwd(), targetDir));
     versions = await collectVersions(join(process.cwd(), targetDir));
     todos = await collectTODOs(join(process.cwd(), targetDir));
 
@@ -664,4 +670,6 @@ async function main() {
   }
 }
 
-main().catch(console.error);
+if (import.meta.url === `file://${process.argv[1]}`) {
+  main().catch(console.error);
+}

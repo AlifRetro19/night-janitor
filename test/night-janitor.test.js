@@ -4,33 +4,13 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { execSync } from 'node:child_process';
+import { collectScripts } from '../shift.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const FIXTURES_DIR = join(__dirname, 'fixtures');
 
 function loadFixture(name) {
   return readFileSync(join(FIXTURES_DIR, name), 'utf-8');
-}
-
-function collectScripts(readme, packageJson) {
-  const readmeScripts = new Set();
-  const readmeRegex = /npm\s+run\s+(\w+)/gi;
-  let match;
-  while ((match = readmeRegex.exec(readme)) !== null) {
-    readmeScripts.add(match[1]);
-  }
-
-  const definedScripts = new Set(Object.keys(packageJson.scripts || {}));
-
-  const missingScripts = [...readmeScripts].filter(script => !definedScripts.has(script));
-  const undocumentedScripts = [...definedScripts].filter(script => !readmeScripts.has(script));
-
-  return {
-    readmeScripts: [...readmeScripts],
-    definedScripts: [...definedScripts],
-    missingScripts,
-    undocumentedScripts
-  };
 }
 
 function collectVersions(packageJson) {
