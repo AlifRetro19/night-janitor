@@ -255,10 +255,22 @@ async function callWithRetry(fn, maxRetries = 2, delayMs = 10000) {
     try {
       return await fn();
     } catch (error) {
-      if (error.message.includes('ECONNREFUSED') || error.message.includes('500') || error.message.includes('UND_ERR_HEADERS_TIMEOUT') || error.message.includes('UND_ERR_BODY_TIMEOUT')) {
+      const code = error.cause?.code || error.code || '';
+      if (code === 'UND_ERR_HEADERS_TIMEOUT' ||
+          code === 'UND_ERR_BODY_TIMEOUT' ||
+          code === 'UND_ERR_CONNECT_TIMEOUT' ||
+          code === 'UND_ERR_SOCKET' ||
+          code === 'ECONNREFUSED' ||
+          code === 'ECONNRESET' ||
+          code === 'ETIMEDOUT' ||
+          error.message.includes('ECONNREFUSED') ||
+          error.message.includes('500') ||
+          error.message.includes('UND_ERR_HEADERS_TIMEOUT') ||
+          error.message.includes('UND_ERR_BODY_TIMEOUT')) {
         if (i < maxRetries - 1) {
-          console.log(`Retry ${i + 1}/${maxRetries} after ${delayMs}ms...`);
-          await new Promise(resolve => setTimeout(resolve, delayMs));
+          const waitMs = Array.isArray(delayMs) ? (delayMs[i] ?? delayMs[delayMs.length - 1]) : delayMs;
+          console.log(`Retry ${i + 1}/${maxRetries} after ${waitMs}ms...`);
+          await new Promise(resolve => setTimeout(resolve, waitMs));
           continue;
         }
       }
@@ -285,7 +297,7 @@ async function callLLM(model, systemPrompt, userPrompt, maxTokens = 400) {
         body: JSON.stringify({
           model: NIGHT_MODEL.replace('ollama:', ''),
           messages: [{ role: 'user', content: prompt }],
-          stream: false,
+          stream: true,
           max_tokens: maxTokens
         }),
         signal: controller.signal
@@ -298,17 +310,65 @@ async function callLLM(model, systemPrompt, userPrompt, maxTokens = 400) {
         throw new Error(`Ollama API error (${response.status}): ${errorText}`);
       }
 
-      const data = await response.json();
+      let content = '';
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
 
-      if (data.error) {
-        throw new Error(`Ollama error: ${data.error}`);
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+
+        const chunk = decoder.decode(value, { stream: true });
+        buffer += chunk;
+        const lines = buffer.split('\n');
+        buffer = lines.pop(); // Keep the last incomplete line in buffer
+
+        for (const line of lines) {
+          if (line.trim() === '' || line.trim() === 'data: [DONE]') {
+            continue;
+          }
+
+          if (line.startsWith('data: ')) {
+            let data = null;
+            try {
+              data = JSON.parse(line.slice(6));
+            } catch (e) {
+              // Ignore parse errors for non-JSON lines
+            }
+            if (data && data.error) {
+              throw new Error(`Ollama error: ${data.error}`);
+            }
+            if (data && data.choices && data.choices.length > 0 && data.choices[0].delta?.content) {
+              content += data.choices[0].delta.content;
+            }
+          }
+        }
       }
 
-      if (!data.choices || data.choices.length === 0) {
+      // Process any remaining buffered line after stream ends
+      if (buffer.trim() !== '' && buffer.trim() !== 'data: [DONE]') {
+        if (buffer.startsWith('data: ')) {
+          let data = null;
+          try {
+            data = JSON.parse(buffer.slice(6));
+          } catch (e) {
+            // Ignore parse errors for non-JSON lines
+          }
+          if (data && data.error) {
+            throw new Error(`Ollama error: ${data.error}`);
+          }
+          if (data && data.choices && data.choices.length > 0 && data.choices[0].delta?.content) {
+            content += data.choices[0].delta.content;
+          }
+        }
+      }
+
+      if (!content) {
         throw new Error('Ollama response has no choices array');
       }
 
-      return data.choices[0].message.content;
+      return content;
     } catch (error) {
       clearTimeout(timeoutId);
       throw error;
@@ -584,14 +644,28 @@ async function resumePass(runId, targetDir) {
   const evidenceCheckpointPath = join(runDir, `${runId}.evidence.json`);
   if (await exists(evidenceCheckpointPath)) {
     console.log('Evidence checkpoint found, loading...');
-    const evidenceCheckpoint = JSON.parse(await readFile(evidenceCheckpointPath));
-    scripts = evidenceCheckpoint.scripts;
-    versions = evidenceCheckpoint.versions;
-    todos = evidenceCheckpoint.todos;
-    console.log(`  - Found ${scripts.missingScripts.length} missing scripts`);
-    console.log(`  - Found ${scripts.undocumentedScripts.length} undocumented scripts`);
-    console.log(`  - Found ${versions.length} dependencies`);
-    console.log(`  - Found ${todos.length} TODO/FIXME/HACK comments`);
+    const evidenceCheckpoint = await loadCheckpoint(runId, 'evidence');
+    if (evidenceCheckpoint) {
+      scripts = evidenceCheckpoint.scripts;
+      versions = evidenceCheckpoint.versions;
+      todos = evidenceCheckpoint.todos;
+      console.log(`  - Found ${scripts.missingScripts.length} missing scripts`);
+      console.log(`  - Found ${scripts.undocumentedScripts.length} undocumented scripts`);
+      console.log(`  - Found ${versions.length} dependencies`);
+      console.log(`  - Found ${todos.length} TODO/FIXME/HACK comments`);
+    } else {
+      console.log('Evidence checkpoint corrupted, collecting evidence...');
+      scripts = await collectScriptsForDir(join(process.cwd(), targetDir));
+      versions = await collectVersions(join(process.cwd(), targetDir));
+      todos = await collectTODOs(join(process.cwd(), targetDir));
+
+      console.log(`  - Found ${scripts.missingScripts.length} missing scripts`);
+      console.log(`  - Found ${scripts.undocumentedScripts.length} undocumented scripts`);
+      console.log(`  - Found ${versions.length} dependencies`);
+      console.log(`  - Found ${todos.length} TODO/FIXME/HACK comments`);
+
+      await writeCheckpoint(runId, 'evidence', { scripts, versions, todos });
+    }
   } else {
     console.log('Collecting evidence...');
     scripts = await collectScriptsForDir(join(process.cwd(), targetDir));
@@ -602,6 +676,8 @@ async function resumePass(runId, targetDir) {
     console.log(`  - Found ${scripts.undocumentedScripts.length} undocumented scripts`);
     console.log(`  - Found ${versions.length} dependencies`);
     console.log(`  - Found ${todos.length} TODO/FIXME/HACK comments`);
+
+    await writeCheckpoint(runId, 'evidence', { scripts, versions, todos });
   }
 
   // Inspector - only run if not completed
@@ -609,8 +685,16 @@ async function resumePass(runId, targetDir) {
   if (!completedSteps.has('inspector')) {
     console.log('Running Inspector agent...');
     inspectorExplanation = await inspectorAgent({ scripts, versions, todos }, provider);
+    await writeCheckpoint(runId, 'inspector', { inspectorExplanation });
   } else {
-    console.log('Inspector already run, skipping...');
+    const inspectorCheckpoint = await loadCheckpoint(runId, 'inspector');
+    if (inspectorCheckpoint) {
+      inspectorExplanation = inspectorCheckpoint.inspectorExplanation;
+    } else {
+      console.log('Inspector checkpoint missing, running Inspector agent...');
+      inspectorExplanation = await inspectorAgent({ scripts, versions, todos }, provider);
+      await writeCheckpoint(runId, 'inspector', { inspectorExplanation });
+    }
   }
 
   // Reviewer - only run if not completed
@@ -618,8 +702,16 @@ async function resumePass(runId, targetDir) {
   if (!completedSteps.has('reviewer')) {
     console.log('Running Reviewer agent...');
     review = await reviewerAgent(inspectorExplanation, { scripts, versions, todos }, provider);
+    await writeCheckpoint(runId, 'reviewer', { review });
   } else {
-    console.log('Reviewer already run, skipping...');
+    const reviewerCheckpoint = await loadCheckpoint(runId, 'reviewer');
+    if (reviewerCheckpoint) {
+      review = reviewerCheckpoint.review;
+    } else {
+      console.log('Reviewer checkpoint missing, running Reviewer agent...');
+      review = await reviewerAgent(inspectorExplanation, { scripts, versions, todos }, provider);
+      await writeCheckpoint(runId, 'reviewer', { review });
+    }
   }
 
   // Reporter - always run
@@ -634,6 +726,20 @@ async function resumePass(runId, targetDir) {
 
   // Write final checkpoint
   await writeCheckpoint(runId, 'report', { scripts, versions, todos, inspectorExplanation, review, report });
+}
+
+// Helper function to load checkpoint
+async function loadCheckpoint(runId, step) {
+  const runDir = join(__dirname, 'runs');
+  const checkpointPath = join(runDir, `${runId}.${step}.json`);
+
+  try {
+    const content = await readFile(checkpointPath);
+    return JSON.parse(content);
+  } catch (error) {
+    // Checkpoint missing or corrupted - treat as not completed
+    return null;
+  }
 }
 
 // CLI
@@ -671,5 +777,8 @@ async function main() {
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
-  main().catch(console.error);
+  main().catch((error) => {
+    console.error(error);
+    process.exit(1);
+  });
 }
