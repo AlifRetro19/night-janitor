@@ -9,22 +9,171 @@ Built with Tirion (Sonar's coding agent), run on Omega (Future AGI's agent
 framework), quality-gated by SonarQube Cloud. Entry for the WeMakeDevs
 Night Shift hackathon (17–23 Dec 2026).
 
-## Run it
+## What Night Janitor Does
 
-Requirements: Node.js 22.18+, a model provider (Gemini API key or local Ollama).
+Night Janitor runs three agents every 15 minutes (overnight loop) to inspect a
+target Node.js repository:
+
+1. **Inspector Agent** — Gathers deterministic evidence:
+   - **Script names** referenced in README.md (`npm run X`) vs scripts defined in
+     `package.json` — flags missing and undocumented scripts
+   - **Dependencies** — Compares installed versions against npm registry latest,
+     flags stale dependencies (version behind latest)
+   - **TODO/FIXME/HACK comments** — Scans source files for TODO/FIXME/HACK
+     comments, reports file:line and age in days from git blame
+
+2. **Reviewer Agent** — An LLM that checks the Inspector's explanations against
+   the raw evidence lists and flags anything unsupported or overstated.
+   Deterministic facts (missing script names, version numbers, file:line) must
+   pass through unchanged; the Reviewer may only annotate, never rewrite facts.
+
+3. **Reporter Agent** — Writes the morning report (Markdown):
+   - Headline counts by severity (High = broken commands, Medium = stale deps,
+     Low = TODO/FIXME/HACK debt)
+   - Each finding with evidence link (file:line or version pair)
+   - Repair suggestions in a separate section
+   - "First seen / last seen" line per recurring finding using a small JSON
+     state file so repeat findings can be tracked
+
+## How to Run
+
+### Requirements
+
+- Node.js 22.18+
+- A model provider (Gemini API key or local Ollama)
+- Git (for git blame and state tracking)
+
+### Install
 
 ```bash
 npm ci
-node shift.mjs start first-pass ./sample-service
-cat runs/first-pass.md
 ```
 
-Overnight run (6 hours, one pass every 15 minutes):
+### Run One Pass
+
+```bash
+NIGHT_MODEL=ollama:qwen2.5:3b node shift.mjs start pass1 ./sample-service
+cat runs/pass1.md
+```
+
+Replace `ollama:qwen2.5:3b` with your preferred model (e.g., `gemini-flash` for
+Google's Gemini API, or `ollama:llama3:8b` for a different local model).
+
+### Run Overnight Loop
+
+The overnight loop runs one pass every 15 minutes for 6 hours (24 passes total).
+It writes a checkpoint after each pass so the run can be resumed if interrupted:
 
 ```bash
 bash overnight.sh ./sample-service
 ```
 
-Pull-the-plug drill: start a pass with `PAUSE_FOR_DRILL=1`, kill the process
-mid-run, then `node shift.mjs resume <run-id>` — completed steps are not
-repeated; the run continues from its last checkpoint.
+### Pull-the-Plug Drill
+
+The pull-the-plug drill lets you test Night Janitor's checkpointing and resume
+capabilities:
+
+1. Start a pass with `PAUSE_FOR_DRILL=1`:
+   ```bash
+   PAUSE_FOR_DRILL=1 NIGHT_MODEL=ollama:qwen2.5:3b node shift.mjs start drill1 ./sample-service
+   ```
+
+2. Wait for the "DRILL PAUSE" message (after evidence collection and LLM steps).
+
+3. Kill the process:
+   ```bash
+   kill -9 <PID>
+   ```
+
+4. Resume from the checkpoint:
+   ```bash
+   node shift.mjs resume drill1
+   ```
+
+The resume step should skip the Inspector and Reviewer agents (already completed)
+and only run the Reporter agent to write the final report.
+
+### View Reports
+
+All reports are written to `runs/` directory:
+
+```bash
+ls runs/
+cat runs/pass1.md
+cat runs/pass2.md
+# ... etc.
+```
+
+## Project Quality Gate
+
+Night Janitor is quality-gated by SonarQube Cloud. The project is tracked at:
+https://sonarcloud.io/summary/overall?id=AlifRetro19_night-janitor&branch=main
+
+### Quality Gate Requirements
+
+- No unused variables
+- No duplicated blocks
+- All errors handled
+- No console.log statements
+- All tests passing (9/9 in `test/night-janitor.test.js`)
+
+## Architecture
+
+### Agent Workflow
+
+```
+Inspector Agent → Evidence Collection
+                  ↓
+Reviewer Agent → LLM Review of Evidence
+                  ↓
+Reporter Agent → Write Markdown Report
+                  ↓
+Checkpoint → Save to runs/<run-id>/state.json
+```
+
+### Evidence Collection
+
+- **Scripts**: Diff between `README.md` scripts and `package.json` scripts
+- **Dependencies**: Fetch `https://registry.npmjs.org/<name>/latest` (3 retries,
+  10s timeout each) vs installed version from `package-lock.json`
+- **TODO/FIXME/HACK**: Scan source files with regex, get age from `git blame`
+
+### LLM Integration
+
+Night Janitor uses direct fetch to the model provider's OpenAI-compatible API:
+
+```javascript
+const response = await fetch(`${modelUrl}/v1/chat/completions`, {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({
+    model: model,
+    messages: [
+      { role: 'system', content: SYSTEM_PROMPT },
+      { role: 'user', content: prompt }
+    ],
+    temperature: 0.7
+  })
+});
+```
+
+Retry logic with exponential backoff for 500 responses.
+
+## Test Suite
+
+Run the test suite:
+
+```bash
+npm test
+```
+
+Tests cover:
+- Script diff detection
+- Version comparison (major, minor, patch)
+- TODO/FIXME/HACK comment scanning
+- Multi-line comment handling
+- Missing package-lock.json handling
+
+## License
+
+MIT

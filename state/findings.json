@@ -1,0 +1,22 @@
+{
+  "missing:demo": {
+    "firstSeen": "2026-12-17T20:39:25.336Z",
+    "lastSeen": "2026-12-18T01:07:59.992Z"
+  },
+  "todo:/home/hatch/workspace/nightshift/repo/sample-service/src/index.js:5:TODO": {
+    "firstSeen": "2026-12-17T20:39:25.378Z",
+    "lastSeen": "2026-12-18T01:08:00.005Z"
+  },
+  "todo:/home/hatch/workspace/nightshift/repo/sample-service/src/index.js:6:TODO": {
+    "firstSeen": "2026-12-17T20:39:25.378Z",
+    "lastSeen": "2026-12-18T01:08:00.005Z"
+  },
+  "todo:/home/hatch/workspace/nightshift/repo/sample-service/src/index.js:17:FIXME": {
+    "firstSeen": "2026-12-17T20:39:25.379Z",
+    "lastSeen": "2026-12-18T01:08:00.005Z"
+  },
+  "version:lodash": {
+    "firstSeen": "2026-12-17T23:08:40.869Z",
+    "lastSeen": "2026-12-18T01:08:00.005Z"
+  }
+}

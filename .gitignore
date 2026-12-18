@@ -1,0 +1,4 @@
+node_modules/
+runs/*.checkpoint.json.tmp
+drill*.pid
+drill*-start.out

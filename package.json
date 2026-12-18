@@ -1,0 +1,27 @@
+{
+  "name": "night-janitor",
+  "version": "0.1.0",
+  "description": "Night shift repo inspection crew: checks README/package.json scripts, stale dependencies, and aging TODO/FIXME debt, reviews findings, and produces morning reports.",
+  "type": "module",
+  "main": "shift.mjs",
+  "bin": {
+    "night-janitor": "shift.mjs"
+  },
+  "scripts": {
+    "start": "node shift.mjs start first-pass ./sample-service",
+    "test": "node --test",
+    "drill": "PAUSE_FOR_DRILL=1 node shift.mjs start recovery-demo ./sample-service"
+  },
+  "keywords": ["night-janitor", "repo-inspection", "omega", "agent-workflow"],
+  "author": "",
+  "license": "ISC",
+  "dependencies": {
+    "@future-agi/omega-core": "^1.5.0",
+    "@future-agi/omega-memory": "^1.5.0",
+    "@future-agi/omega-sdk": "^1.5.0"
+  },
+  "devDependencies": {},
+  "engines": {
+    "node": ">=22.0.0"
+  }
+}

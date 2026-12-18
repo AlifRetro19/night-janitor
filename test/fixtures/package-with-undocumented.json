@@ -1,0 +1,9 @@
+{
+  "name": "sample-service",
+  "version": "1.0.0",
+  "scripts": {
+    "custom-script": "echo 'Custom script'",
+    "another-script": "echo 'Another script'"
+  },
+  "dependencies": {}
+}

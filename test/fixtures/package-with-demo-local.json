@@ -1,0 +1,8 @@
+{
+  "name": "sample-service",
+  "version": "1.0.0",
+  "scripts": {
+    "demo:local": "echo 'Demo running locally'"
+  },
+  "dependencies": {}
+}

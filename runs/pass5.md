@@ -1,0 +1,39 @@
+# Night Janitor Report
+
+## Summary
+
+- **High severity**: 1 (broken commands)
+- **Medium severity**: 0 (stale dependencies)
+- **Low severity**: 3 (TODO/FIXME/HACK debt)
+- **New findings this pass**: 0
+
+## High Severity Issues
+
+### Broken Commands
+
+- Missing script: npm run demo
+
+### Repair Suggestions
+
+- Add the missing scripts to package.json
+- Update README.md to reference the correct script names
+
+## Low Severity Issues
+
+### TODO/FIXME/HACK Debt
+
+- TODO: : Add authentication middleware
+- TODO: : Implement rate limiting for API endpoints
+- FIXME: : Add graceful shutdown handling
+
+### Repair Suggestions
+
+- Prioritize and fix the TODO/FIXME comments
+- Consider adding a TODO cleanup policy
+
+## First/Last Seen
+
+- missing:demo: 12/18/2026, 3:39:25 AM → 12/18/2026, 4:20:37 AM
+- todo:/home/hatch/workspace/nightshift/repo/sample-service/src/index.js:5:TODO: 12/18/2026, 3:39:25 AM → 12/18/2026, 4:20:37 AM
+- todo:/home/hatch/workspace/nightshift/repo/sample-service/src/index.js:6:TODO: 12/18/2026, 3:39:25 AM → 12/18/2026, 4:20:37 AM
+- todo:/home/hatch/workspace/nightshift/repo/sample-service/src/index.js:17:FIXME: 12/18/2026, 3:39:25 AM → 12/18/2026, 4:20:37 AM

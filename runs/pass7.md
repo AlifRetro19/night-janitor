@@ -1,0 +1,50 @@
+# Night Janitor Report
+
+## Summary
+
+- **High severity**: 1 (broken commands)
+- **Medium severity**: 1 (stale dependencies)
+- **Low severity**: 3 (TODO/FIXME/HACK debt)
+- **New findings this pass**: 1
+
+## High Severity Issues
+
+### Broken Commands
+
+- Missing script: npm run demo
+
+### Repair Suggestions
+
+- Add the missing scripts to package.json
+- Update README.md to reference the correct script names
+
+## Medium Severity Issues
+
+### Stale Dependencies
+
+
+### Repair Suggestions
+
+- Update to the latest version of 
+- Run `npm update` or `npm install <package>@latest`
+
+## Low Severity Issues
+
+### TODO/FIXME/HACK Debt
+
+- TODO /home/hatch/workspace/nightshift/repo/sample-service/src/index.js:5: Add authentication middleware
+- TODO /home/hatch/workspace/nightshift/repo/sample-service/src/index.js:6: Implement rate limiting for API endpoints
+- FIXME /home/hatch/workspace/nightshift/repo/sample-service/src/index.js:17: Add graceful shutdown handling
+
+### Repair Suggestions
+
+- Prioritize and fix the TODO/FIXME comments
+- Consider adding a TODO cleanup policy
+
+## First/Last Seen
+
+- missing:demo: 12/18/2026, 3:39:25 AM → 12/18/2026, 6:08:40 AM
+- todo:/home/hatch/workspace/nightshift/repo/sample-service/src/index.js:5:TODO: 12/18/2026, 3:39:25 AM → 12/18/2026, 6:08:40 AM
+- todo:/home/hatch/workspace/nightshift/repo/sample-service/src/index.js:6:TODO: 12/18/2026, 3:39:25 AM → 12/18/2026, 6:08:40 AM
+- todo:/home/hatch/workspace/nightshift/repo/sample-service/src/index.js:17:FIXME: 12/18/2026, 3:39:25 AM → 12/18/2026, 6:08:40 AM
+- version:lodash: 12/18/2026, 6:08:40 AM → 12/18/2026, 6:08:40 AM
