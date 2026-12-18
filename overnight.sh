@@ -20,7 +20,7 @@ echo ""
 mkdir -p "$RUN_DIR"
 
 # Create summary file if it doesn't exist
-if [ ! -f "$SUMMARY_FILE" ]; then
+if [[ ! -f "$SUMMARY_FILE" ]]; then
   echo "# Night Janitor Shift Summary" > "$SUMMARY_FILE"
   echo "" >> "$SUMMARY_FILE"
   echo "## Summary" >> "$SUMMARY_FILE"
@@ -72,7 +72,7 @@ for ((i = 0; i < TOTAL_INTERVALS; i++)); do
   echo ""
 
   # Wait for next interval (unless it's the last pass)
-  if [ $i -lt $((TOTAL_INTERVALS - 1)) ]; then
+  if [[ $i -lt $((TOTAL_INTERVALS - 1)) ]]; then
     WAIT_SEC=$((SHIFT_INTERVAL_MIN * 60))
     echo "Waiting ${WAIT_SEC}s until next pass..."
     sleep "$WAIT_SEC"
@@ -90,7 +90,7 @@ echo "Failed passes: ${#FAILED_PASSES[@]}"
 echo ""
 
 # Update summary
-if [ ${#FAILED_PASSES[@]} -gt 0 ]; then
+if [[ ${#FAILED_PASSES[@]} -gt 0 ]]; then
   echo "Failed passes: ${FAILED_PASSES[*]}" >> "$SUMMARY_FILE"
 fi
 

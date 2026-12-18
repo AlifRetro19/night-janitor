@@ -9,8 +9,8 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 // Configuration
 const NIGHT_MODEL = process.env.NIGHT_MODEL || 'qwen2.5:3b';
 const GEMINI_API_KEY = process.env.GEMINI_API_KEY;
-const SHIFT_HOURS = parseInt(process.env.SHIFT_HOURS || '6', 10);
-const SHIFT_INTERVAL_MIN = parseInt(process.env.SHIFT_INTERVAL_MIN || '15', 10);
+const SHIFT_HOURS = Number.parseInt(process.env.SHIFT_HOURS || '6', 10);
+const SHIFT_INTERVAL_MIN = Number.parseInt(process.env.SHIFT_INTERVAL_MIN || '15', 10);
 
 // Runtime setup
 function createRuntime() {
@@ -110,8 +110,8 @@ async function collectVersions(targetDir) {
     }
 
     if (latest) {
-      const installedParts = installed.split('.').map(p => parseInt(p, 10));
-      const latestParts = latest.split('.').map(p => parseInt(p, 10));
+      const installedParts = installed.split('.').map(p => Number.parseInt(p, 10));
+      const latestParts = latest.split('.').map(p => Number.parseInt(p, 10));
       const behind = installedParts[0] < latestParts[0] || (installedParts[0] === latestParts[0] && installedParts[1] < latestParts[1]) || (installedParts[0] === latestParts[0] && installedParts[1] === latestParts[1] && installedParts[2] < latestParts[2]);
 
       versions.push({
@@ -387,7 +387,9 @@ function reporterAgent(evidence, inspectorExplanation, review, findings) {
     }
     findings[finding.key].lastSeen = new Date().toISOString();
   }
-  saveFindings(findings);
+  saveFindings(findings).catch(error => {
+    console.error('Failed to save findings:', error);
+  });
 
   // Generate markdown report
   let report = `# Night Janitor Report\n\n`;
@@ -401,7 +403,7 @@ function reporterAgent(evidence, inspectorExplanation, review, findings) {
     report += `## High Severity Issues\n\n`;
     report += `### Broken Commands\n\n`;
     for (const finding of missingScripts) {
-      report += `- ${finding.description}\n`;
+      report += `- ${renderFindingDescription(finding)}\n`;
     }
     report += `\n### Repair Suggestions\n\n`;
     report += `- Add the missing scripts to package.json\n`;
@@ -412,7 +414,7 @@ function reporterAgent(evidence, inspectorExplanation, review, findings) {
     report += `## Medium Severity Issues\n\n`;
     report += `### Stale Dependencies\n\n`;
     for (const finding of staleVersions) {
-      report += `- ${finding.description}\n`;
+      report += `- ${renderFindingDescription(finding)}\n`;
     }
     report += `\n### Repair Suggestions\n\n`;
     report += `- Update to the latest version of ${staleVersions.map(v => v.package).join(', ')}\n`;
@@ -423,8 +425,7 @@ function reporterAgent(evidence, inspectorExplanation, review, findings) {
     report += `## Low Severity Issues\n\n`;
     report += `### TODO/FIXME/HACK Debt\n\n`;
     for (const finding of todos) {
-      const age = finding.age ? ` (${finding.age} days old)` : '';
-      report += `- ${finding.description}${age}\n`;
+      report += `- ${renderFindingDescriptionWithAge(finding)}\n`;
     }
     report += `\n### Repair Suggestions\n\n`;
     report += `- Prioritize and fix the TODO/FIXME comments\n`;
@@ -534,6 +535,32 @@ async function writeCheckpoint(runId, step, data) {
   await fs.appendFile(eventLogPath, JSON.stringify({ timestamp, event: step, runId }) + '\n', 'utf-8');
 
   console.log(`Checkpoint written: ${runId}.${step}.json`);
+}
+
+// Helper function to write report section
+function writeReportSection(report, title, content, suggestions = []) {
+  report += `## ${title}\n\n`;
+  for (const item of content) {
+    report += `- ${item}\n`;
+  }
+  if (suggestions.length > 0) {
+    report += `\n### Repair Suggestions\n\n`;
+    for (const suggestion of suggestions) {
+      report += `- ${suggestion}\n`;
+    }
+  }
+  report += `\n`;
+}
+
+// Helper function to render finding descriptions
+function renderFindingDescription(finding) {
+  return finding.description;
+}
+
+// Helper function to render finding descriptions with age
+function renderFindingDescriptionWithAge(finding) {
+  const age = finding.age ? ` (${finding.age} days old)` : '';
+  return `${finding.description}${age}`;
 }
 
 // Resume workflow from checkpoint
