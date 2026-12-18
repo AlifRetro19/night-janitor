@@ -14,7 +14,13 @@ const SHIFT_INTERVAL_MIN = Number.parseInt(process.env.SHIFT_INTERVAL_MIN || '15
 
 // Runtime setup
 function createRuntime() {
-  const provider = NIGHT_MODEL.startsWith('gemini:')
+  const runtime = new OmegaRuntime({ providerRegistry: { default: createProvider() } });
+  return runtime;
+}
+
+// Helper function to create provider based on model type
+function createProvider() {
+  return NIGHT_MODEL.startsWith('gemini:')
     ? new ChatCompletionsCompatibleProvider({
         baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
         apiKey: GEMINI_API_KEY || 'dummy',
@@ -27,8 +33,6 @@ function createRuntime() {
         model: NIGHT_MODEL.replace('ollama:', '').split(':')[0],
         timeout: 30000
       });
-
-  return new OmegaRuntime({ providerRegistry: { default: provider } });
 }
 
 // Deterministic evidence collectors
@@ -239,13 +243,13 @@ async function saveFindings(findings) {
   await fs.rename(tempPath, path);
 }
 
-// Retry wrapper for Ollama 500 responses
+// Retry wrapper for Ollama 500 responses and timeout errors
 async function callWithRetry(fn, maxRetries = 2, delayMs = 10000) {
   for (let i = 0; i < maxRetries; i++) {
     try {
       return await fn();
     } catch (error) {
-      if (error.message.includes('ECONNREFUSED') || error.message.includes('500')) {
+      if (error.message.includes('ECONNREFUSED') || error.message.includes('500') || error.message.includes('UND_ERR_HEADERS_TIMEOUT') || error.message.includes('UND_ERR_BODY_TIMEOUT')) {
         if (i < maxRetries - 1) {
           console.log(`Retry ${i + 1}/${maxRetries} after ${delayMs}ms...`);
           await new Promise(resolve => setTimeout(resolve, delayMs));
@@ -258,11 +262,59 @@ async function callWithRetry(fn, maxRetries = 2, delayMs = 10000) {
   throw new Error('Max retries exceeded');
 }
 
+// LLM fetch wrapper with retry and token limits
+async function callLLM(model, systemPrompt, userPrompt, maxTokens = 400) {
+  const prompt = `${systemPrompt}\n\n${userPrompt}`;
+
+  return callWithRetry(async () => {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 900000); // 15 minutes timeout for slow local generations
+
+    try {
+      const response = await fetch('http://127.0.0.1:11434/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          model: NIGHT_MODEL.replace('ollama:', ''),
+          messages: [{ role: 'user', content: prompt }],
+          stream: false,
+          max_tokens: maxTokens
+        }),
+        signal: controller.signal
+      });
+
+      clearTimeout(timeoutId);
+
+      if (!response.ok) {
+        const errorText = await response.text();
+        throw new Error(`Ollama API error (${response.status}): ${errorText}`);
+      }
+
+      const data = await response.json();
+
+      if (data.error) {
+        throw new Error(`Ollama error: ${data.error}`);
+      }
+
+      if (!data.choices || data.choices.length === 0) {
+        throw new Error('Ollama response has no choices array');
+      }
+
+      return data.choices[0].message.content;
+    } catch (error) {
+      clearTimeout(timeoutId);
+      throw error;
+    }
+  }, 3, [10000, 30000]);
+}
+
 // LLM agents
 async function inspectorAgent(evidence, provider) {
-  const prompt = `You are the Inspector agent. Analyze this evidence and explain each finding in 1-2 plain sentences.
+  const systemPrompt = `You are the Inspector agent. Analyze this evidence and explain each finding in 1-2 plain sentences.`;
 
-Evidence:
+  const userPrompt = `Evidence:
 - Missing scripts: ${JSON.stringify(evidence.scripts.missingScripts)}
 - Undocumented scripts: ${JSON.stringify(evidence.scripts.undocumentedScripts)}
 - Stale dependencies: ${JSON.stringify(evidence.versions)}
@@ -270,43 +322,13 @@ Evidence:
 
 For each category, explain what it means and why it matters.`;
 
-  return callWithRetry(async () => {
-    const response = await fetch('http://127.0.0.1:11434/v1/chat/completions', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        model: NIGHT_MODEL.replace('ollama:', ''),
-        messages: [{ role: 'user', content: prompt }],
-        stream: false,
-        max_tokens: 400
-      })
-    });
-
-    if (!response.ok) {
-      const errorText = await response.text();
-      throw new Error(`Ollama API error (${response.status}): ${errorText}`);
-    }
-
-    const data = await response.json();
-
-    if (data.error) {
-      throw new Error(`Ollama error: ${data.error}`);
-    }
-
-    if (!data.choices || data.choices.length === 0) {
-      throw new Error('Ollama response has no choices array');
-    }
-
-    return data.choices[0].message.content;
-  }, 3, [10000, 30000]);
+  return callLLM(systemPrompt, userPrompt, 400);
 }
 
 async function reviewerAgent(inspectorExplanation, evidence, provider) {
-  const prompt = `You are the Reviewer agent. Check the Inspector's explanation against the raw evidence and flag anything unsupported or overstated.
+  const systemPrompt = `You are the Reviewer agent. Check the Inspector's explanation against the raw evidence and flag anything unsupported or overstated.`;
 
-Evidence:
+  const userPrompt = `Evidence:
 - Missing scripts: ${JSON.stringify(evidence.scripts.missingScripts)}
 - Undocumented scripts: ${JSON.stringify(evidence.scripts.undocumentedScripts)}
 - Stale dependencies: ${JSON.stringify(evidence.versions)}
@@ -324,37 +346,7 @@ Return your review in this format:
 - [ok]: claim is supported
 - [flag]: claim is unsupported or overstated, with explanation`;
 
-  return callWithRetry(async () => {
-    const response = await fetch('http://127.0.0.1:11434/v1/chat/completions', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        model: NIGHT_MODEL.replace('ollama:', ''),
-        messages: [{ role: 'user', content: prompt }],
-        stream: false,
-        max_tokens: 300
-      })
-    });
-
-    if (!response.ok) {
-      const errorText = await response.text();
-      throw new Error(`Ollama API error (${response.status}): ${errorText}`);
-    }
-
-    const data = await response.json();
-
-    if (data.error) {
-      throw new Error(`Ollama error: ${data.error}`);
-    }
-
-    if (!data.choices || data.choices.length === 0) {
-      throw new Error('Ollama response has no choices array');
-    }
-
-    return data.choices[0].message.content;
-  }, 3, [10000, 30000]);
+  return callLLM(systemPrompt, userPrompt, 300);
 }
 
 function reporterAgent(evidence, inspectorExplanation, review, findings) {
@@ -447,19 +439,7 @@ async function runPass(runId, targetDir, checkpoint = null) {
 
   // Create runtime and provider
   const runtime = createRuntime();
-  const provider = NIGHT_MODEL.startsWith('gemini:')
-    ? new ChatCompletionsCompatibleProvider({
-        baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
-        apiKey: GEMINI_API_KEY || 'dummy',
-        defaultModel: NIGHT_MODEL.replace('gemini:', ''),
-        timeout: 30000
-      })
-    : new ChatCompletionsCompatibleProvider({
-        baseUrl: 'http://127.0.0.1:11434/v1',
-        apiKey: 'dummy',
-        model: NIGHT_MODEL.replace('ollama:', ''),
-        timeout: 30000
-      });
+  const provider = createProvider();
 
   // Collect evidence
   console.log('Collecting evidence...');
@@ -588,19 +568,7 @@ async function resumePass(runId, targetDir) {
 
   // Create runtime and provider
   const runtime = createRuntime();
-  const provider = NIGHT_MODEL.startsWith('gemini:')
-    ? new ChatCompletionsCompatibleProvider({
-        baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
-        apiKey: GEMINI_API_KEY || 'dummy',
-        defaultModel: NIGHT_MODEL.replace('gemini:', ''),
-        timeout: 30000
-      })
-    : new ChatCompletionsCompatibleProvider({
-        baseUrl: 'http://127.0.0.1:11434/v1',
-        apiKey: 'dummy',
-        model: NIGHT_MODEL.replace('ollama:', ''),
-        timeout: 30000
-      });
+  const provider = createProvider();
 
   // Load findings state
   const findings = await loadFindings();
