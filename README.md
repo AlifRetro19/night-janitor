@@ -21,12 +21,14 @@ target Node.js repository:
      flags stale dependencies (version behind latest)
    - **TODO/FIXME/HACK comments** — Scans source files for TODO/FIXME/HACK
      comments, reports file:line and age in days from git blame
+   
+   **Inspector runs on Omega (Future AGI's agent framework) via AgentWorkflowRunner**.
 
 2. **Reviewer Agent** — An LLM that checks the Inspector's explanations against
    the raw evidence lists and flags anything unsupported or overstated.
    Deterministic facts (missing script names, version numbers, file:line) must
    pass through unchanged; the Reviewer may only annotate, never rewrite facts.
-
+   **Reviewer runs on Omega (Future AGI's agent framework) via AgentWorkflowRunner**.
 3. **Reporter Agent** — Writes the morning report (Markdown):
    - Headline counts by severity (High = broken commands, Medium = stale deps,
      Low = TODO/FIXME/HACK debt)
@@ -34,6 +36,7 @@ target Node.js repository:
    - Repair suggestions in a separate section
    - "First seen / last seen" line per recurring finding using a small JSON
      state file so repeat findings can be tracked
+   - **Reporter is a deterministic formatter (no LLM)**
 
 ## How to Run
 
@@ -56,17 +59,30 @@ NIGHT_MODEL=ollama:qwen2.5:3b node shift.mjs start pass1 ./sample-service
 cat runs/pass1.md
 ```
 
-Replace `ollama:qwen2.5:3b` with your preferred model (e.g., `gemini-flash` for
+Replace `ollama:qwen2.5-coder:7b` with your preferred model (e.g., `gemini-flash` for
 Google's Gemini API, or `ollama:llama3:8b` for a different local model).
+
+**Default model**: When `NIGHT_MODEL` is unset, Night Janitor uses
+`ollama:qwen2.5-coder:7b` (a 7B parameter local model that generates ~1.4 tok/s).
 
 ### Run Overnight Loop
 
-The overnight loop runs one pass every 15 minutes for 6 hours (24 passes total).
-It writes a checkpoint after each pass so the run can be resumed if interrupted:
+The overnight loop runs one pass every 15 minutes for 6 hours (25 passes total,
+spanning at least 6 hours). It writes a checkpoint after each pass so the run can
+be resumed if interrupted:
 
 ```bash
 bash overnight.sh ./sample-service
 ```
+
+**Cadence**: Each pass starts exactly on its interval, with sleep time calculated
+as `max(0, interval*60 - elapsed)`. The first pass starts immediately, and the
+last pass ends after approximately 6 hours of total duration.
+
+**Summary**: After each pass, a summary is written to `runs/shift-summary.md`. If
+the summary already exists, it is rotated to `runs/shift-summary-<timestamp>.bak.md`
+before creating a new one. The final summary includes all pass results and a list
+of any failed passes.
 
 ### Pull-the-Plug Drill
 
@@ -115,7 +131,7 @@ https://sonarcloud.io/summary/overall?id=AlifRetro19_night-janitor&branch=main
 - No duplicated blocks
 - All errors handled
 - No console.log statements
-- All tests passing (9/9 in `test/night-janitor.test.js`)
+- All tests passing (13/13 in `test/night-janitor.test.js`)
 
 ## Architecture
 
@@ -138,26 +154,9 @@ Checkpoint → Save to runs/<run-id>/state.json
   10s timeout each) vs installed version from `package-lock.json`
 - **TODO/FIXME/HACK**: Scan source files with regex, get age from `git blame`
 
-### LLM Integration
+### Omega Integration
 
-Night Janitor uses direct fetch to the model provider's OpenAI-compatible API:
-
-```javascript
-const response = await fetch(`${modelUrl}/v1/chat/completions`, {
-  method: 'POST',
-  headers: { 'Content-Type': 'application/json' },
-  body: JSON.stringify({
-    model: model,
-    messages: [
-      { role: 'system', content: SYSTEM_PROMPT },
-      { role: 'user', content: prompt }
-    ],
-    temperature: 0.7
-  })
-});
-```
-
-Retry logic with exponential backoff for 500 responses.
+Inspector and Reviewer run as Omega agent steps via `AgentWorkflowRunner` + `OmegaRuntime`, with `ChatCompletionsCompatibleProvider` pointing at Ollama (http://127.0.0.1:11434/v1), `timeoutMs: 900000`, trace at `runs/omega-trace.jsonl` (via `OMEGA_TRACE_FILE`). Reporter is a deterministic formatter (no LLM).
 
 ## Test Suite
 

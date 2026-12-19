@@ -1,38 +1,52 @@
 #!/usr/bin/env node
 
-import { AgentWorkflowRunner, OmegaRuntime, ChatCompletionsCompatibleProvider } from '@future-agi/omega-core';
+import { AgentWorkflowRunner, OmegaRuntime, ChatCompletionsCompatibleProvider, ProviderRegistry, defineWorkflow, agentStep } from '@future-agi/omega-core';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
 // Configuration
-const NIGHT_MODEL = process.env.NIGHT_MODEL || 'qwen2.5:3b';
+const NIGHT_MODEL = process.env.NIGHT_MODEL || 'ollama:qwen2.5-coder:7b';
 const GEMINI_API_KEY = process.env.GEMINI_API_KEY;
 const SHIFT_HOURS = Number.parseInt(process.env.SHIFT_HOURS || '6', 10);
 const SHIFT_INTERVAL_MIN = Number.parseInt(process.env.SHIFT_INTERVAL_MIN || '15', 10);
 
-// Runtime setup
-function createRuntime() {
-  const runtime = new OmegaRuntime({ providerRegistry: { default: createProvider() } });
-  return runtime;
+if (!process.env.OMEGA_TRACE_FILE) {
+  process.env.OMEGA_TRACE_FILE = join(__dirname, 'runs', 'omega-trace.jsonl');
 }
 
-// Helper function to create provider based on model type
-function createProvider() {
-  return NIGHT_MODEL.startsWith('gemini:')
-    ? new ChatCompletionsCompatibleProvider({
-        baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
-        apiKey: GEMINI_API_KEY || 'dummy',
-        defaultModel: NIGHT_MODEL.replace('gemini:', ''),
-        timeout: 30000
-      })
-    : new ChatCompletionsCompatibleProvider({
-        baseUrl: 'http://127.0.0.1:11434/v1',
-        apiKey: 'dummy',
-        model: NIGHT_MODEL.replace('ollama:', '').split(':')[0],
-        timeout: 30000
-      });
+// Runtime setup
+function createProvider(maxOutputTokens) {
+  if (NIGHT_MODEL.startsWith('gemini:')) {
+    return new ChatCompletionsCompatibleProvider({
+      id: 'gemini',
+      model: NIGHT_MODEL.replace('gemini:', ''),
+      baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
+      apiKey: GEMINI_API_KEY || 'dummy',
+      timeoutMs: 900000,
+      limits: { outputTokens: maxOutputTokens }
+    });
+  } else {
+    return new ChatCompletionsCompatibleProvider({
+      id: 'ollama',
+      model: NIGHT_MODEL.replace('ollama:', ''),
+      baseUrl: 'http://127.0.0.1:11434/v1',
+      apiKey: 'dummy',
+      timeoutMs: 900000,
+      limits: { outputTokens: maxOutputTokens }
+    });
+  }
+}
+
+function createRuntime(provider) {
+  const registry = new ProviderRegistry();
+  registry.register(provider);
+  return new OmegaRuntime({ providers: registry });
+}
+
+function providerId() {
+  return NIGHT_MODEL.startsWith('gemini:') ? 'gemini' : 'ollama';
 }
 
 // Deterministic evidence collectors
@@ -250,130 +264,82 @@ async function saveFindings(findings) {
 }
 
 // Retry wrapper for Ollama 500 responses and timeout errors
-async function callWithRetry(fn, maxRetries = 2, delayMs = 10000) {
-  for (let i = 0; i < maxRetries; i++) {
-    try {
-      return await fn();
-    } catch (error) {
-      const code = error.cause?.code || error.code || '';
-      if (code === 'UND_ERR_HEADERS_TIMEOUT' ||
-          code === 'UND_ERR_BODY_TIMEOUT' ||
-          code === 'UND_ERR_CONNECT_TIMEOUT' ||
-          code === 'UND_ERR_SOCKET' ||
-          code === 'ECONNREFUSED' ||
-          code === 'ECONNRESET' ||
-          code === 'ETIMEDOUT' ||
-          error.message.includes('ECONNREFUSED') ||
-          error.message.includes('500') ||
-          error.message.includes('UND_ERR_HEADERS_TIMEOUT') ||
-          error.message.includes('UND_ERR_BODY_TIMEOUT')) {
-        if (i < maxRetries - 1) {
-          const waitMs = Array.isArray(delayMs) ? (delayMs[i] ?? delayMs[delayMs.length - 1]) : delayMs;
-          console.log(`Retry ${i + 1}/${maxRetries} after ${waitMs}ms...`);
-          await new Promise(resolve => setTimeout(resolve, waitMs));
-          continue;
-        }
-      }
-      throw error;
-    }
-  }
-  throw new Error('Max retries exceeded');
+// Helper function to check if error is transient (for Omega retry)
+function isTransientError(error) {
+  const code = error.cause?.code || error.code || '';
+  return code === 'UND_ERR_HEADERS_TIMEOUT' ||
+         code === 'UND_ERR_BODY_TIMEOUT' ||
+         code === 'UND_ERR_CONNECT_TIMEOUT' ||
+         code === 'UND_ERR_SOCKET' ||
+         code === 'ECONNREFUSED' ||
+         code === 'ECONNRESET' ||
+         code === 'ETIMEDOUT' ||
+         error.message.includes('ECONNREFUSED') ||
+         error.message.includes('500') ||
+         error.message.includes('UND_ERR_HEADERS_TIMEOUT') ||
+         error.message.includes('UND_ERR_BODY_TIMEOUT');
 }
 
-// LLM fetch wrapper with retry and token limits
-async function callLLM(model, systemPrompt, userPrompt, maxTokens = 400) {
-  const prompt = `${systemPrompt}\n\n${userPrompt}`;
+// Helper function to extract text from Omega agent step output
+function extractAgentText(result, stepId) {
+  if (result.status !== 'succeeded') {
+    throw new Error(`Omega agent step failed: ${result.status}${result.statusReason ? ' - ' + result.statusReason : ''}`);
+  }
 
-  return callWithRetry(async () => {
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 900000); // 15 minutes timeout for slow local generations
-
-    try {
-      const response = await fetch('http://127.0.0.1:11434/v1/chat/completions', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          model: NIGHT_MODEL.replace('ollama:', ''),
-          messages: [{ role: 'user', content: prompt }],
-          stream: true,
-          max_tokens: maxTokens
-        }),
-        signal: controller.signal
-      });
-
-      clearTimeout(timeoutId);
-
-      if (!response.ok) {
-        const errorText = await response.text();
-        throw new Error(`Ollama API error (${response.status}): ${errorText}`);
+  let stepOutput;
+  if (result.steps && result.steps.length > 0) {
+    for (const step of result.steps) {
+      if (step.nodeId === stepId) {
+        stepOutput = step.output;
+        break;
       }
-
-      let content = '';
-      const reader = response.body.getReader();
-      const decoder = new TextDecoder();
-      let buffer = '';
-
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-
-        const chunk = decoder.decode(value, { stream: true });
-        buffer += chunk;
-        const lines = buffer.split('\n');
-        buffer = lines.pop(); // Keep the last incomplete line in buffer
-
-        for (const line of lines) {
-          if (line.trim() === '' || line.trim() === 'data: [DONE]') {
-            continue;
-          }
-
-          if (line.startsWith('data: ')) {
-            let data = null;
-            try {
-              data = JSON.parse(line.slice(6));
-            } catch (e) {
-              // Ignore parse errors for non-JSON lines
-            }
-            if (data && data.error) {
-              throw new Error(`Ollama error: ${data.error}`);
-            }
-            if (data && data.choices && data.choices.length > 0 && data.choices[0].delta?.content) {
-              content += data.choices[0].delta.content;
-            }
-          }
-        }
-      }
-
-      // Process any remaining buffered line after stream ends
-      if (buffer.trim() !== '' && buffer.trim() !== 'data: [DONE]') {
-        if (buffer.startsWith('data: ')) {
-          let data = null;
-          try {
-            data = JSON.parse(buffer.slice(6));
-          } catch (e) {
-            // Ignore parse errors for non-JSON lines
-          }
-          if (data && data.error) {
-            throw new Error(`Ollama error: ${data.error}`);
-          }
-          if (data && data.choices && data.choices.length > 0 && data.choices[0].delta?.content) {
-            content += data.choices[0].delta.content;
-          }
-        }
-      }
-
-      if (!content) {
-        throw new Error('Ollama response has no choices array');
-      }
-
-      return content;
-    } catch (error) {
-      clearTimeout(timeoutId);
-      throw error;
     }
-  }, 3, [10000, 30000]);
+  }
+
+  if (stepOutput === undefined) {
+    stepOutput = result.output;
+  }
+
+  if (typeof stepOutput === 'string') {
+    return stepOutput;
+  } else if (Array.isArray(stepOutput)) {
+    return stepOutput
+      .filter(part => part.type === 'text')
+      .map(part => part.text)
+      .join('');
+  } else if (typeof stepOutput === 'object' && stepOutput.content !== undefined) {
+    return typeof stepOutput.content === 'string' ? stepOutput.content : String(stepOutput.content);
+  } else {
+    throw new Error('Omega agent step returned no text');
+  }
+}
+
+// Helper function to run an agent through Omega
+async function runOmegaAgent(agentId, agentName, systemPrompt, userPrompt, maxOutputTokens) {
+  const provider = createProvider(maxOutputTokens);
+  const runtime = createRuntime(provider);
+  const agentSpec = {
+    id: agentId,
+    name: agentName,
+    instructions: systemPrompt,
+    model: providerId(),
+    tools: []
+  };
+  const workflow = defineWorkflow({
+    name: agentId,
+    steps: [agentStep(agentId, agentSpec, {
+      input: userPrompt,
+      retry: {
+        maxAttempts: 3,
+        backoffMs: 10000,
+        backoffFactor: 3,
+        retryOn: (error) => isTransientError(error)
+      }
+    })]
+  });
+  const runner = new AgentWorkflowRunner({ runtime, agents: [agentSpec] });
+  const result = await runner.run(workflow.workflow, { input: userPrompt });
+  return extractAgentText(result, agentId);
 }
 
 // LLM agents
@@ -388,7 +354,7 @@ async function inspectorAgent(evidence, provider) {
 
 For each category, explain what it means and why it matters.`;
 
-  return callLLM(systemPrompt, userPrompt, 400);
+  return runOmegaAgent('inspector', 'Inspector', systemPrompt, userPrompt, 400);
 }
 
 async function reviewerAgent(inspectorExplanation, evidence, provider) {
@@ -412,7 +378,7 @@ Return your review in this format:
 - [ok]: claim is supported
 - [flag]: claim is unsupported or overstated, with explanation`;
 
-  return callLLM(systemPrompt, userPrompt, 300);
+  return runOmegaAgent('reviewer', 'Reviewer', systemPrompt, userPrompt, 300);
 }
 
 function reporterAgent(evidence, inspectorExplanation, review, findings) {
@@ -503,10 +469,6 @@ async function runPass(runId, targetDir, checkpoint = null) {
   const targetDirAbs = join(process.cwd(), targetDir);
   console.log(`Starting pass ${runId}...`);
 
-  // Create runtime and provider
-  const runtime = createRuntime();
-  const provider = createProvider();
-
   // Collect evidence
   console.log('Collecting evidence...');
   const scripts = await collectScriptsForDir(targetDirAbs);
@@ -526,14 +488,14 @@ async function runPass(runId, targetDir, checkpoint = null) {
 
   // Inspector
   console.log('Running Inspector agent...');
-  const inspectorExplanation = await inspectorAgent({ scripts, versions, todos }, provider);
+  const inspectorExplanation = await inspectorAgent({ scripts, versions, todos });
 
   // Write inspector checkpoint
   await writeCheckpoint(runId, 'inspector', { inspectorExplanation });
 
   // Reviewer
   console.log('Running Reviewer agent...');
-  const review = await reviewerAgent(inspectorExplanation, { scripts, versions, todos }, provider);
+  const review = await reviewerAgent(inspectorExplanation, { scripts, versions, todos });
 
   // Write reviewer checkpoint
   await writeCheckpoint(runId, 'reviewer', { review });
@@ -632,10 +594,6 @@ async function resumePass(runId, targetDir) {
 
   console.log(`Completed steps:`, Array.from(completedSteps));
 
-  // Create runtime and provider
-  const runtime = createRuntime();
-  const provider = createProvider();
-
   // Load findings state
   const findings = await loadFindings();
 
@@ -684,7 +642,7 @@ async function resumePass(runId, targetDir) {
   let inspectorExplanation;
   if (!completedSteps.has('inspector')) {
     console.log('Running Inspector agent...');
-    inspectorExplanation = await inspectorAgent({ scripts, versions, todos }, provider);
+    inspectorExplanation = await inspectorAgent({ scripts, versions, todos });
     await writeCheckpoint(runId, 'inspector', { inspectorExplanation });
   } else {
     const inspectorCheckpoint = await loadCheckpoint(runId, 'inspector');
@@ -692,7 +650,7 @@ async function resumePass(runId, targetDir) {
       inspectorExplanation = inspectorCheckpoint.inspectorExplanation;
     } else {
       console.log('Inspector checkpoint missing, running Inspector agent...');
-      inspectorExplanation = await inspectorAgent({ scripts, versions, todos }, provider);
+      inspectorExplanation = await inspectorAgent({ scripts, versions, todos });
       await writeCheckpoint(runId, 'inspector', { inspectorExplanation });
     }
   }
@@ -701,7 +659,7 @@ async function resumePass(runId, targetDir) {
   let review;
   if (!completedSteps.has('reviewer')) {
     console.log('Running Reviewer agent...');
-    review = await reviewerAgent(inspectorExplanation, { scripts, versions, todos }, provider);
+    review = await reviewerAgent(inspectorExplanation, { scripts, versions, todos });
     await writeCheckpoint(runId, 'reviewer', { review });
   } else {
     const reviewerCheckpoint = await loadCheckpoint(runId, 'reviewer');
@@ -709,7 +667,7 @@ async function resumePass(runId, targetDir) {
       review = reviewerCheckpoint.review;
     } else {
       console.log('Reviewer checkpoint missing, running Reviewer agent...');
-      review = await reviewerAgent(inspectorExplanation, { scripts, versions, todos }, provider);
+      review = await reviewerAgent(inspectorExplanation, { scripts, versions, todos });
       await writeCheckpoint(runId, 'reviewer', { review });
     }
   }

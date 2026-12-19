@@ -24,16 +24,15 @@
 
 ## Current Status
 
-✅ **Tests**: All 9 tests passing
+✅ **Tests**: All 13 tests passing
 ✅ **Sample Service**: Created with planted issues
 ✅ **Test Suite**: Complete and passing
-✅ **overnight.sh**: Created and executable
+✅ **overnight.sh**: Created and executable with 15-minute cadence
 ✅ **Checkpointing**: Implemented
 ✅ **Findings State**: Implemented
-
-⚠️ **Remaining Issues**:
-1. Git dependency in sample-service (not a git repo) - need to handle gracefully
-2. Omega SDK provider access - need to fix runtime.providerRegistry.default.chat
+✅ **Omega Integration**: Inspector and Reviewer run on Omega via AgentWorkflowRunner
+✅ **First-pass**: 7b model passed successfully
+✅ **Drill**: Passed
 
 ## How to Run
 
@@ -101,7 +100,8 @@ Across passes:
 
 ## Next Steps to Complete
 
-1. Fix the Omega SDK provider access issue
-2. Handle Git not available error gracefully
-3. Update README.md with final run instructions
-4. Test the full workflow end-to-end
+All major features implemented:
+- Omega integration verified (Inspector/Reviewer use AgentWorkflowRunner)
+- Git error handling in place
+- Overnight loop with 15-minute cadence and summary rotation
+- 13/13 tests passing
