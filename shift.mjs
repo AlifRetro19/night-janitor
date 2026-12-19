@@ -25,7 +25,9 @@ function createProvider(maxOutputTokens) {
       baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
       apiKey: GEMINI_API_KEY || 'dummy',
       timeoutMs: 900000,
-      limits: { outputTokens: maxOutputTokens }
+      limits: { outputTokens: maxOutputTokens },
+      firstByteTimeoutMs: 600000,
+      streamIdleTimeoutMs: 300000
     });
   } else {
     return new ChatCompletionsCompatibleProvider({
@@ -34,7 +36,9 @@ function createProvider(maxOutputTokens) {
       baseUrl: 'http://127.0.0.1:11434/v1',
       apiKey: 'dummy',
       timeoutMs: 900000,
-      limits: { outputTokens: maxOutputTokens }
+      limits: { outputTokens: maxOutputTokens },
+      firstByteTimeoutMs: 600000,
+      streamIdleTimeoutMs: 300000
     });
   }
 }
@@ -274,10 +278,13 @@ function isTransientError(error) {
          code === 'ECONNREFUSED' ||
          code === 'ECONNRESET' ||
          code === 'ETIMEDOUT' ||
+         code === 'MODEL_STREAM_STALLED' ||
+         error.name === 'ModelStreamStalledError' ||
          error.message.includes('ECONNREFUSED') ||
          error.message.includes('500') ||
          error.message.includes('UND_ERR_HEADERS_TIMEOUT') ||
-         error.message.includes('UND_ERR_BODY_TIMEOUT');
+         error.message.includes('UND_ERR_BODY_TIMEOUT') ||
+         error.message.includes('Model stream stalled');
 }
 
 // Helper function to extract text from Omega agent step output
