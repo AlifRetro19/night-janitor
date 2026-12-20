@@ -1,0 +1,1 @@
+{"timestamp":"2026-12-20T14:07:09.221Z","runId":"pass-20261220-1404","step":"reviewer","review":"- [ok]: The \"demo\" script is missing.\n- [ok]: The scripts \"start\", \"demo:local\", and \"test\" are undocumented.\n- [ok]: The package \"lodash\" is outdated.\n- [ok]: The files contain \"TODO\", \"FIXME\", and \"HACK\" comments."}
