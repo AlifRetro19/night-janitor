@@ -120,6 +120,30 @@ cat runs/pass2.md
 # ... etc.
 ```
 
+## The 6-Hour Night Shift — 20–21 December 2026
+
+On the night of 20–21 December 2026, Night Janitor ran a full unattended
+shift on this repository's sample service: **26 passes over 6 hours 19
+minutes** (20:19–02:39 WIB), one pass every 15 minutes, on a local model
+(`qwen2.5-coder:7b` via Ollama) running on the same small machine — with
+**zero failed passes**.
+
+The machine restarted three times mid-shift, twice in the middle of a
+pass. Each time, the crew resumed from its checkpoint: completed
+Inspector/Reviewer work was not re-collected and no report was duplicated.
+
+The final morning report found:
+
+- **1 High** — `npm run demo`, a command the sample README promises but
+  `package.json` does not define
+- **1 Medium** — stale lodash (4.17.20 → 4.18.1)
+- **3 Low** — aging TODO/FIXME comments with file and line
+
+The full timestamped evidence lives in `runs/` (`pass-20261220-*.md` and
+`shift-summary.md`). A 2-minute demo video — including a live
+pull-the-plug drill (`runs/drill-video.md`) — is attached to the
+hackathon submission.
+
 ## Project Quality Gate
 
 Night Janitor is quality-gated by SonarQube Cloud. The project is tracked at:
@@ -175,4 +199,4 @@ Tests cover:
 
 ## License
 
-MIT
+MIT — see [LICENSE](LICENSE).
